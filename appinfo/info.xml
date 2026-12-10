@@ -1,0 +1,45 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+	<id>townsquare</id>
+	<name>Town Square</name>
+	<summary>A small, self-contained social feed for the people on your Nextcloud</summary>
+	<description><![CDATA[Town Square turns your Nextcloud into a small private social network.
+
+* Post text and images (several per post)
+* A strictly chronological feed of the people you follow
+* Follow anyone on the instance, no approval needed
+* Like and comment on posts
+* New-item badges and a "read up to here" line in the feed
+* Follow whole groups at once, with people who join later followed automatically
+* Optional notifications (through the Nextcloud Notifications app) for new posts from people you follow and for comments on your posts, each of which can be switched off
+* Optional auto-follow: members of chosen groups automatically follow each other
+* No federation, no tracking, no algorithm: everything stays on your server
+
+Images are stored in a `Town Square` folder in the author's own Nextcloud files, so they count towards the author's quota and are included in your normal backups.]]></description>
+	<version>0.2.0</version>
+	<licence>agpl</licence>
+	<author homepage="https://github.com/erozen">erozen</author>
+	<namespace>TownSquare</namespace>
+	<category>social</category>
+	<website>https://github.com/erozen/nextcloud-townsquare</website>
+	<bugs>https://github.com/erozen/nextcloud-townsquare/issues</bugs>
+	<repository type="git">https://github.com/erozen/nextcloud-townsquare.git</repository>
+	<dependencies>
+		<php min-version="8.2" max-version="8.5"/>
+		<nextcloud min-version="33" max-version="35"/>
+	</dependencies>
+	<commands>
+		<command>OCA\TownSquare\Command\CleanupOrphans</command>
+	</commands>
+	<settings>
+		<admin>OCA\TownSquare\Settings\Admin</admin>
+	</settings>
+	<navigations>
+		<navigation>
+			<name>Town Square</name>
+			<route>townsquare.page.index</route>
+			<icon>app.svg</icon>
+		</navigation>
+	</navigations>
+</info>

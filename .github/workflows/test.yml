@@ -1,0 +1,54 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+  api:
+    # Installs a real Nextcloud and runs tests/api_smoke.py against it.
+    runs-on: ubuntu-latest
+    env:
+      NC_BRANCH: stable35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: gd, sqlite3, mbstring, xml, zip, curl, intl, exif, pdo_sqlite
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm run build
+      - name: Lint PHP
+        run: find lib appinfo templates -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Install Nextcloud
+        run: |
+          git clone --depth 1 --branch "$NC_BRANCH" https://github.com/nextcloud/server.git "$HOME/nc"
+          cd "$HOME/nc" && git submodule update --init --depth 1 3rdparty
+          ln -s "$GITHUB_WORKSPACE" apps/townsquare
+          php occ maintenance:install --database sqlite --admin-user admin --admin-pass Admin-pass-12345
+          php occ config:system:set trusted_domains 1 --value=127.0.0.1:8080
+          php occ app:enable townsquare
+          for u in alice bob carol dave; do OC_PASS=Test-pass-12345-x php occ user:add --password-from-env --display-name="$u" "$u"; done
+          nohup php -d upload_max_filesize=30M -d post_max_size=100M -S 127.0.0.1:8080 -t . > "$HOME/server.log" 2>&1 &
+          sleep 3
+      - name: API smoke test
+        run: |
+          export TS_OCC="php $HOME/nc/occ" TS_DATA_DIR="$HOME/nc/data" TS_SQLITE="$HOME/nc/data/owncloud.db"
+          python3 tests/api_smoke.py
+      - name: Notification probe
+        run: cd "$HOME/nc" && php "$GITHUB_WORKSPACE/tests/notification_probe.php" "$HOME/nc"

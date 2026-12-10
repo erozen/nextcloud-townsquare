@@ -1,0 +1,40 @@
+// SPDX-FileCopyrightText: 2026 Town Square contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Shared page layout. Components keep their own scoped styles.
+.ts-page {
+	max-width: 680px;
+	margin: 0 auto;
+	min-height: 100%;
+
+	@media (min-width: 681px) {
+		border-inline: 1px solid var(--color-border);
+	}
+
+	&__header {
+		position: sticky;
+		top: 0;
+		z-index: 2;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		// Leave room for the navigation toggle that Nextcloud floats at the top left on small screens.
+		padding: 8px 16px 8px 52px;
+		background: var(--color-main-background);
+		border-bottom: 1px solid var(--color-border);
+
+		@media (min-width: 1024px) {
+			padding-inline-start: 16px;
+		}
+
+		h2 {
+			flex: 1;
+			margin: 0;
+			font-size: 1.25em;
+		}
+	}
+
+	&__loading {
+		margin: 48px auto;
+	}
+}

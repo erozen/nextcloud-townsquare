@@ -1,0 +1,8 @@
+node_modules/
+vendor/
+js/
+build/
+*.tar.gz
+.DS_Store
+.idea/
+.vscode/

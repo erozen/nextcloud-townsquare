@@ -1,0 +1,13 @@
+.git
+.github
+.gitignore
+.nextcloudignore
+node_modules
+src
+tests
+build
+package.json
+package-lock.json
+vite.config.js
+Makefile
+*.tar.gz
