@@ -9,8 +9,16 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # actions/checkout cannot fetch a SHA-256 repository, so fetch by hand.
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
+          git checkout --force FETCH_HEAD
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -23,12 +31,20 @@ jobs:
     env:
       NC_BRANCH: stable35
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch a SHA-256 repository, so fetch by hand.
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
+          git checkout --force FETCH_HEAD
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
           extensions: gd, sqlite3, mbstring, xml, zip, curl, intl, exif, pdo_sqlite
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
