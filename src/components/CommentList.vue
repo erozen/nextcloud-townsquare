@@ -6,7 +6,7 @@
 <script setup>
 import { t } from '@nextcloud/l10n'
 import { showError } from '@nextcloud/dialogs'
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import NcActionButton from '@nextcloud/vue/components/NcActionButton'
 import NcActions from '@nextcloud/vue/components/NcActions'
 import NcAvatar from '@nextcloud/vue/components/NcAvatar'
@@ -22,6 +22,8 @@ import { config, currentUser } from '../state.js'
 
 const props = defineProps({
 	postId: { type: Number, required: true },
+	/** Put the cursor in the comment box once the comments have loaded (the person tapped "Comment"). */
+	focus: { type: Boolean, default: false },
 })
 
 /** Tells the post card the new number of comments. */
@@ -32,6 +34,7 @@ const loading = ref(true)
 const failed = ref('')
 const draft = ref('')
 const sending = ref(false)
+const box = ref(null)
 
 onMounted(async () => {
 	try {
@@ -40,6 +43,11 @@ onMounted(async () => {
 		failed.value = errorMessage(error)
 	} finally {
 		loading.value = false
+	}
+	if (props.focus && !failed.value) {
+		await nextTick()
+		box.value?.focus?.()
+		box.value?.$el?.scrollIntoView?.({ block: 'center' })
 	}
 })
 
@@ -111,6 +119,7 @@ async function remove(comment) {
 				<NcAvatar :user="currentUser.uid" :display-name="currentUser.displayName" :size="32" :disable-menu="true" :hide-status="true" />
 				<div class="ts-comments__input">
 					<NcTextArea
+						ref="box"
 						v-model="draft"
 						:label="t('townsquare', 'Write a comment')"
 						:rows="1"

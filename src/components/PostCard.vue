@@ -84,15 +84,20 @@ const deleteButtons = [
 <template>
 	<article class="ts-post">
 		<header class="ts-post__header">
-			<RouterLink :to="{ name: 'profile', params: { uid: post.author.uid } }" class="ts-post__author">
-				<NcAvatar :user="post.author.uid" :display-name="post.author.displayName" :size="44" :disable-menu="true" :hide-status="true" />
+			<!-- Separate links: a link inside a link is invalid HTML and made the name and the time hard to tell apart. -->
+			<div class="ts-post__author">
+				<RouterLink :to="{ name: 'profile', params: { uid: post.author.uid } }" :aria-label="post.author.displayName">
+					<NcAvatar :user="post.author.uid" :display-name="post.author.displayName" :size="44" :disable-menu="true" :hide-status="true" />
+				</RouterLink>
 				<span class="ts-post__names">
-					<strong>{{ post.author.displayName }}</strong>
+					<RouterLink :to="{ name: 'profile', params: { uid: post.author.uid } }" class="ts-post__name">
+						<strong>{{ post.author.displayName }}</strong>
+					</RouterLink>
 					<RouterLink :to="{ name: 'post', params: { id: post.id } }" class="ts-post__time">
 						<NcDateTime :timestamp="post.createdAt * 1000" relative-time="short" />
 					</RouterLink>
 				</span>
-			</RouterLink>
+			</div>
 
 			<NcActions v-if="post.canDelete" :force-menu="true">
 				<NcActionButton @click="confirmDelete = true">
@@ -123,19 +128,26 @@ const deleteButtons = [
 				{{ state.likeCount }}
 			</NcButton>
 
-			<NcButton
+			<!-- NcButton's own "to" does not find the router in this app and renders a dead button, so the link is made here. -->
+			<RouterLink
 				v-if="!detail"
-				variant="tertiary"
-				:to="{ name: 'post', params: { id: post.id } }"
-				:aria-label="t('townsquare', 'Comments')">
-				<template #icon>
-					<CommentIcon :size="20" />
-				</template>
-				{{ state.commentCount }}
-				<span v-if="post.newComments" class="ts-post__new">
-					{{ n('townsquare', '%n new', '%n new', post.newComments) }}
-				</span>
-			</NcButton>
+				v-slot="{ href, navigate }"
+				:to="{ name: 'post', params: { id: post.id }, query: { comment: '1' } }"
+				custom>
+				<NcButton
+					variant="tertiary"
+					:href="href"
+					:aria-label="t('townsquare', 'Comments')"
+					@click="navigate">
+					<template #icon>
+						<CommentIcon :size="20" />
+					</template>
+					{{ state.commentCount > 0 ? n('townsquare', '%n comment', '%n comments', state.commentCount) : t('townsquare', 'Comment') }}
+					<span v-if="post.newComments" class="ts-post__new">
+						{{ n('townsquare', '%n new', '%n new', post.newComments) }}
+					</span>
+				</NcButton>
+			</RouterLink>
 			<span v-else class="ts-post__count">
 				<CommentIcon :size="20" />
 				{{ state.commentCount }}
@@ -168,6 +180,11 @@ const deleteButtons = [
 		align-items: center;
 		gap: 10px;
 		min-width: 0;
+		color: inherit;
+		text-decoration: none;
+	}
+
+	&__name {
 		color: inherit;
 		text-decoration: none;
 	}

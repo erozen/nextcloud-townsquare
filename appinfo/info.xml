@@ -10,6 +10,7 @@
 * A strictly chronological feed of the people you follow
 * Follow anyone on the instance, no approval needed
 * Like and comment on posts
+* A dashboard widget with the newest posts from people you follow
 * New-item badges and a "read up to here" line in the feed
 * Follow whole groups at once, with people who join later followed automatically
 * Optional notifications (through the Nextcloud Notifications app) for new posts from people you follow and for comments on your posts, each of which can be switched off
@@ -17,7 +18,7 @@
 * No federation, no tracking, no algorithm: everything stays on your server
 
 Images are stored in a `Town Square` folder in the author's own Nextcloud files, so they count towards the author's quota and are included in your normal backups.]]></description>
-	<version>0.2.0</version>
+	<version>0.3.0</version>
 	<licence>agpl</licence>
 	<author homepage="https://github.com/erozen">erozen</author>
 	<namespace>TownSquare</namespace>

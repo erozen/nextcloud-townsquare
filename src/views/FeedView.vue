@@ -66,9 +66,11 @@ function onPosted(post) {
 						<AccountGroupIcon />
 					</template>
 					<template #action>
-						<NcButton variant="primary" :to="{ name: 'people' }">
-							{{ t('townsquare', 'Find people') }}
-						</NcButton>
+						<RouterLink v-slot="{ href, navigate }" :to="{ name: 'people' }" custom>
+							<NcButton variant="primary" :href="href" @click="navigate">
+								{{ t('townsquare', 'Find people') }}
+							</NcButton>
+						</RouterLink>
 					</template>
 				</NcEmptyContent>
 			</template>

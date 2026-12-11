@@ -6,7 +6,7 @@
 <script setup>
 import { t } from '@nextcloud/l10n'
 import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
@@ -20,6 +20,7 @@ const props = defineProps({
 })
 
 const router = useRouter()
+const route = useRoute()
 const post = ref(null)
 const loading = ref(true)
 const failed = ref('')
@@ -65,14 +66,16 @@ function updateCount(count) {
 			:name="t('townsquare', 'Post not found')"
 			:description="failed">
 			<template #action>
-				<NcButton variant="primary" :to="{ name: 'feed' }">
-					{{ t('townsquare', 'Back to home') }}
-				</NcButton>
+				<RouterLink v-slot="{ href, navigate }" :to="{ name: 'feed' }" custom>
+					<NcButton variant="primary" :href="href" @click="navigate">
+						{{ t('townsquare', 'Back to home') }}
+					</NcButton>
+				</RouterLink>
 			</template>
 		</NcEmptyContent>
 		<template v-else>
 			<PostCard :post="post" :detail="true" @deleted="router.push({ name: 'feed' })" />
-			<CommentList :post-id="post.id" @count="updateCount" />
+			<CommentList :post-id="post.id" :focus="route.query.comment === '1'" @count="updateCount" />
 		</template>
 	</div>
 </template>

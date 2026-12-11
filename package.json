@@ -1,6 +1,6 @@
 {
 	"name": "townsquare",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "A small, self-contained social feed for the people on your Nextcloud",
 	"license": "AGPL-3.0-or-later",
 	"private": true,

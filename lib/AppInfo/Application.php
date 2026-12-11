@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\TownSquare\AppInfo;
 
+use OCA\TownSquare\Dashboard\Widget;
 use OCA\TownSquare\Listener\GroupMembershipListener;
 use OCA\TownSquare\Listener\NavigationBadgeListener;
 use OCA\TownSquare\Listener\UserDeletedListener;
@@ -29,6 +30,7 @@ class Application extends App implements IBootstrap {
 
 	public function register(IRegistrationContext $context): void {
 		$context->registerNotifierService(Notifier::class);
+		$context->registerDashboardWidget(Widget::class);
 		// Higher priority runs first, so another app's failing handler cannot stop this cleanup.
 		$context->registerEventListener(UserDeletedEvent::class, UserDeletedListener::class, 100);
 		$context->registerEventListener(UserAddedEvent::class, GroupMembershipListener::class);

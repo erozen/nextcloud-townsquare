@@ -13,6 +13,7 @@ federation, no tracking and no algorithm. Everything stays on your server.
 - **Auto-follow groups**: members of groups you choose automatically follow each other, including people who join later
 - **New-item badges**: a count on *Home* (new posts) and *My profile* (new comments on your posts), a dot on Town Square's icon in Nextcloud's app menu, and a "You have read everything below" line in the feed
 - **Follow whole groups** from the People page: follow everyone in a group, including people who join later, and switch it off again
+- **Dashboard widget**: the newest posts from the people you follow, with new ones marked, on Nextcloud's dashboard (add it with *Customize*)
 - Older posts load by themselves as you scroll
 - **Installable web app**: add it to a phone's home screen and it opens full screen with its own icon
 - Works in the browser on desktop and phones, in light and dark themes

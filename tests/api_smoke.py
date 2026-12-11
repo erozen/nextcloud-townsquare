@@ -175,6 +175,11 @@ def multipart(fields, files):
     return out, f'multipart/form-data; boundary={boundary}'
 
 
+def auth(user):
+    password = ADMIN_PASSWORD if user == 'admin' else PASSWORD
+    return 'Basic ' + base64.b64encode(f'{user}:{password}'.encode()).decode()
+
+
 def call(method, path, user, json_body=None, fields=None, files=None):
     """Returns (status, decoded JSON or raw bytes, headers)."""
     password = ADMIN_PASSWORD if user == 'admin' else PASSWORD
@@ -485,6 +490,32 @@ def main():
         except Exception:
             icon_ok = False
     check(icon_ok and manifest.get('icons'), 'every icon can be fetched without signing in')
+
+    section('dashboard widget')
+    root = BASE.split('/index.php')[0]
+
+    def widget(user, extra=''):
+        headers = {'OCS-APIREQUEST': 'true', 'Accept': 'application/json', 'Authorization': auth(user)}
+        reply = ur.urlopen(ur.Request(f'{root}/ocs/v2.php/apps/dashboard/api/v2/widget-items?widgets[]=townsquare{extra}', headers=headers))
+        return json.loads(reply.read())['ocs']['data'].get('townsquare', {})
+
+    headers = {'OCS-APIREQUEST': 'true', 'Accept': 'application/json', 'Authorization': auth('bob')}
+    listed = json.loads(ur.urlopen(ur.Request(f'{root}/ocs/v2.php/apps/dashboard/api/v1/widgets', headers=headers)).read())['ocs']['data']
+    check('townsquare' in listed and listed['townsquare']['title'] == 'Town Square', 'Town Square is offered as a dashboard widget')
+    check(len(listed['townsquare'].get('buttons', [])) == 2 and listed['townsquare']['reload_interval'] == 120, 'it has its buttons and refreshes itself')
+    call('POST', '/api/users/alice/follow', 'bob')
+    first = post('alice', 'widget probe <script>alert(1)</script>\n\nsecond line')[1]
+    shown = widget('bob')
+    item = shown['items'][0] if shown.get('items') else {}
+    check(item.get('title') == '● Alice' and 'widget probe' in item.get('subtitle', ''), "bob's widget shows alice's new post, marked as new")
+    check('\n' not in item.get('subtitle', '') and item.get('link', '').endswith(f'#/post/{first["id"]}'), 'on one line, linking straight to the post')
+    check(item.get('sinceId') == str(first['id']), 'with the id a later page continues from')
+    check(not any('widget probe' in i['subtitle'] for i in widget('dave').get('items', [])), "someone who does not follow alice does not see her post")
+    mine = widget('alice')['items'][0]
+    check(mine['title'] == 'Alice', "the author's own post is shown without the new marker")
+    older = widget('bob', f'&sinceIds[townsquare]={first["id"]}').get('items', [])
+    check(all(int(i['sinceId']) < first['id'] for i in older) and not any('widget probe' in i['subtitle'] for i in older), 'asking for more continues after the last item')
+    call('DELETE', f'/api/posts/{first["id"]}', 'alice')
 
     section('deleting posts and their files')
     before_files = town_square_files('alice')
