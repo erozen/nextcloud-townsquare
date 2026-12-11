@@ -37,17 +37,101 @@ Requires Nextcloud 33 to 35 and PHP 8.2 or newer.
 
 ## Install
 
-From the Nextcloud app store once published, or manually:
+**Requirements:** Nextcloud 33 to 35 and PHP 8.2 to 8.5. PHP's GD extension is recommended: it is used to re-encode
+JPEGs and apply their rotation. The **Notifications** app is optional and is normally installed already. Without it
+everything works and no notifications are sent.
+
+The app folder must be called `townsquare`. A folder with any other name is not found by Nextcloud.
+
+### From a release (no build tools needed)
+
+1. Download `townsquare-X.Y.Z.tar.gz` from the [Releases page](https://github.com/erozen/nextcloud-townsquare/releases).
+   It already contains the built front end.
+2. Unpack it into Nextcloud's apps folder, so you end up with `.../apps/townsquare/appinfo/info.xml`. Use `custom_apps`
+   instead of `apps` if that is where you keep third-party apps, and check that your `config.php` lists it under `apps_paths`.
+3. Give the web server's user ownership, then enable the app:
 
 ```bash
-cd /path/to/nextcloud/apps
-git clone https://github.com/erozen/nextcloud-townsquare.git
-cd townsquare
-npm ci && npm run build
-php /path/to/nextcloud/occ app:enable townsquare
+cd /var/www/nextcloud/apps
+sudo tar xzf /path/to/townsquare-X.Y.Z.tar.gz
+sudo chown -R www-data:www-data townsquare
+sudo -u www-data php /var/www/nextcloud/occ app:enable townsquare
 ```
 
-Notifications are delivered by Nextcloud's **Notifications** app, which is normally installed already. Without it everything else works and nothing is sent.
+If you cannot run `occ`, reload Nextcloud's *Apps* page after step 2. Town Square is listed under *Disabled apps* and has
+an **Enable** button.
+
+If `app:enable` answers "Could not download app", Nextcloud did not find the folder and is looking in the app store
+instead. Check the folder name and that `townsquare/appinfo/info.xml` exists directly inside it, not one level deeper.
+
+### Nextcloud AIO (Docker)
+
+AIO keeps third-party apps in `custom_apps` on a Docker volume, and Nextcloud's own tools run inside the
+`nextcloud-aio-nextcloud` container.
+
+```bash
+tar xzf townsquare-X.Y.Z.tar.gz
+sudo docker cp townsquare nextcloud-aio-nextcloud:/var/www/html/custom_apps/
+sudo docker exec nextcloud-aio-nextcloud chown -R www-data:www-data /var/www/html/custom_apps/townsquare
+sudo docker exec --user www-data nextcloud-aio-nextcloud php occ app:enable townsquare
+```
+
+You can also copy the folder straight into the volume (usually
+`/var/lib/docker/volumes/nextcloud_aio_nextcloud/_data/custom_apps/`) with a file manager, set its owner to uid 33, and
+press **Enable** on the *Apps* page. `custom_apps` survives AIO updates and is part of AIO's backups.
+
+### From source
+
+You need Node.js 22 and npm 10. Clone into a folder called `townsquare`:
+
+```bash
+cd /var/www/nextcloud/apps
+sudo git clone https://github.com/erozen/nextcloud-townsquare.git townsquare
+cd townsquare
+sudo npm ci && sudo npm run build
+sudo chown -R www-data:www-data .
+sudo -u www-data php /var/www/nextcloud/occ app:enable townsquare
+```
+
+`make appstore` builds the same archive that the releases contain, as `build/townsquare.tar.gz`.
+
+### Upgrading
+
+Take a backup first (on AIO, use its backup button). Then replace the folder, so that files from the old version do not
+linger, and let Nextcloud apply any database changes:
+
+```bash
+sudo rm -rf /var/www/nextcloud/apps/townsquare
+# unpack the new release in its place, then:
+sudo chown -R www-data:www-data /var/www/nextcloud/apps/townsquare
+sudo -u www-data php /var/www/nextcloud/occ upgrade
+```
+
+On AIO, remove the old folder inside the container, copy the new one in as above, and run `occ upgrade` with
+`docker exec --user www-data`. Then hard-refresh your browser (Ctrl+Shift+R) once, and if you installed it as a web app,
+close and reopen it. Your posts, follows and settings are kept. The notes for each version are in the
+[changelog](CHANGELOG.md).
+
+### On a phone
+
+Open `https://your-nextcloud/apps/townsquare/` in the phone's browser and sign in. Nextcloud must be served over HTTPS.
+
+- **Android (Chrome or Firefox):** menu, then **Install app** or **Add to Home screen**.
+- **iPhone and iPad (Safari):** Share, then **Add to Home Screen**.
+- **Desktop (Chrome or Edge):** the install icon at the right of the address bar.
+
+It then opens full screen with its own icon. If you installed an earlier version, remove it and add it again to pick up a
+changed icon.
+
+### Dashboard widget
+
+Each person can add the **Town Square** widget on their dashboard: *Customize*, then tick *Town Square*. It shows the newest
+posts from the people they follow.
+
+### Notifications
+
+Notifications about new posts and comments are delivered by Nextcloud's Notifications app. Each person chooses which to
+receive under *Notifications* at the bottom of Town Square's sidebar.
 
 ### Settings
 
