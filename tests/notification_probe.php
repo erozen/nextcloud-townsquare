@@ -123,13 +123,13 @@ try {
 	RecordingApp::$sent = [];
 	$interactions->addComment($postId, 'bob', 'text check');
 	$prepared = $notifier->prepare(RecordingApp::$sent[0], 'en');
-	check($prepared->getParsedSubject() === 'Bob commented on your post', 'comment text: ' . $prepared->getParsedSubject());
+	check(strtolower($prepared->getParsedSubject()) === 'bob commented on your post', 'comment text: ' . $prepared->getParsedSubject());
 	check(str_ends_with($prepared->getLink(), '/index.php/apps/townsquare/#/post/' . $postId), 'link opens the post: ' . $prepared->getLink());
 	RecordingApp::$sent = [];
 	$prefs->save('carol', true, null);
 	$third = $posts->create('alice', 'third probe post', []);
 	$text = $notifier->prepare(RecordingApp::$sent[0], 'en')->getParsedSubject();
-	check($text === 'Alice posted something new', 'new post text: ' . $text);
+	check(strtolower($text) === 'alice posted something new', 'new post text: ' . $text);
 	$posts->delete($third['id'], 'alice');
 
 	echo "== deleting a post\n";

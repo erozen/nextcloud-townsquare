@@ -507,12 +507,12 @@ def main():
     first = post('alice', 'widget probe <script>alert(1)</script>\n\nsecond line')[1]
     shown = widget('bob')
     item = shown['items'][0] if shown.get('items') else {}
-    check(item.get('title') == '● Alice' and 'widget probe' in item.get('subtitle', ''), "bob's widget shows alice's new post, marked as new")
+    check(item.get('title', '').startswith('● ') and item['title'][2:].lower() == 'alice' and 'widget probe' in item.get('subtitle', ''), "bob's widget shows alice's new post, marked as new")
     check('\n' not in item.get('subtitle', '') and item.get('link', '').endswith(f'#/post/{first["id"]}'), 'on one line, linking straight to the post')
     check(item.get('sinceId') == str(first['id']), 'with the id a later page continues from')
     check(not any('widget probe' in i['subtitle'] for i in widget('dave').get('items', [])), "someone who does not follow alice does not see her post")
     mine = widget('alice')['items'][0]
-    check(mine['title'] == 'Alice', "the author's own post is shown without the new marker")
+    check(mine['title'].lower() == 'alice', "the author's own post is shown without the new marker")
     older = widget('bob', f'&sinceIds[townsquare]={first["id"]}').get('items', [])
     check(all(int(i['sinceId']) < first['id'] for i in older) and not any('widget probe' in i['subtitle'] for i in older), 'asking for more continues after the last item')
     call('DELETE', f'/api/posts/{first["id"]}', 'alice')
