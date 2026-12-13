@@ -18,7 +18,7 @@
 * No federation, no tracking, no algorithm: everything stays on your server
 
 Images are stored in a `Town Square` folder in the author's own Nextcloud files, so they count towards the author's quota and are included in your normal backups.]]></description>
-	<version>0.3.0</version>
+	<version>0.3.1</version>
 	<licence>agpl</licence>
 	<author homepage="https://github.com/erozen">erozen</author>
 	<namespace>TownSquare</namespace>

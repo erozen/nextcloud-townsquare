@@ -40,6 +40,11 @@ function check(ok, what) {
 	await page.goto(`${base}/index.php/apps/townsquare/`)
 	await page.waitForSelector('.ts-post')
 
+	console.log('== icons')
+	const links = await page.evaluate(() => [...document.querySelectorAll('link[rel~="icon"], link[rel^="apple-touch-icon"], link[rel="mask-icon"]')].map((l) => l.rel + ' ' + l.getAttribute('href')))
+	check(links.length > 0 && links.every((l) => l.includes('/apps/townsquare/img/')), `the tab and home-screen icons are Town Square's own, none of Nextcloud's (${links.length})`)
+	check(links.filter((l) => l.startsWith('apple-touch-icon')).length === 1, 'and there is exactly one home-screen icon for iOS to pick')
+
 	console.log('== navigation')
 	await page.locator('.ts-post__name').first().click()
 	await page.waitForTimeout(500)

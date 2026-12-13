@@ -11,6 +11,7 @@ use OCA\TownSquare\AppInfo\Application;
 use OCA\TownSquare\Service\NotificationPreferences;
 use OCA\TownSquare\Service\PostService;
 use OCA\TownSquare\Service\SettingsService;
+use OCP\App\IAppManager;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
@@ -34,6 +35,7 @@ class PageController extends Controller {
 		private SettingsService $settings,
 		private NotificationPreferences $preferences,
 		private IURLGenerator $urlGenerator,
+		private IAppManager $appManager,
 		private ?string $userId,
 	) {
 		parent::__construct(Application::APP_ID, $request);
@@ -58,6 +60,10 @@ class PageController extends Controller {
 		// Lets a phone install the page as an app with its own icon, full screen.
 		Util::addHeader('link', ['rel' => 'manifest', 'href' => $this->urlGenerator->linkToRoute('townsquare.page.manifest')]);
 		Util::addHeader('link', ['rel' => 'apple-touch-icon', 'href' => $this->icon('apple-touch-icon.png')]);
+		// The tab icon. Nextcloud puts its own on every page; the front end removes that one.
+		Util::addHeader('link', ['rel' => 'icon', 'type' => 'image/svg+xml', 'href' => $this->icon('favicon.svg')]);
+		Util::addHeader('link', ['rel' => 'icon', 'type' => 'image/png', 'sizes' => '32x32', 'href' => $this->icon('favicon-32.png')]);
+		Util::addHeader('link', ['rel' => 'icon', 'type' => 'image/png', 'sizes' => '48x48', 'href' => $this->icon('favicon-48.png')]);
 		Util::addHeader('meta', ['name' => 'theme-color', 'content' => self::THEME_COLOR]);
 		Util::addHeader('meta', ['name' => 'mobile-web-app-capable', 'content' => 'yes']);
 		Util::addHeader('meta', ['name' => 'apple-mobile-web-app-capable', 'content' => 'yes']);
@@ -98,7 +104,12 @@ class PageController extends Controller {
 		return $response;
 	}
 
+	/**
+	 * The address of one of the app's images. The version on the end makes browsers and phones fetch a
+	 * changed icon after an upgrade instead of keeping the old one they stored under the same address.
+	 */
 	private function icon(string $file): string {
-		return $this->urlGenerator->getAbsoluteURL($this->urlGenerator->imagePath(Application::APP_ID, $file));
+		$url = $this->urlGenerator->getAbsoluteURL($this->urlGenerator->imagePath(Application::APP_ID, $file));
+		return $url . '?v=' . rawurlencode($this->appManager->getAppVersion(Application::APP_ID));
 	}
 }

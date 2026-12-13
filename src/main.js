@@ -25,6 +25,17 @@ const router = createRouter({
 
 createApp(App).use(router).mount('#townsquare')
 
+// Nextcloud puts its own tab icon and home-screen icons on every page. Town Square's own (added by the
+// server, from /apps/townsquare/img) replace them, so the tab and "Add to Home Screen" show Town Square.
+const ours = (link) => (link.getAttribute('href') || '').includes('/apps/townsquare/img/')
+if ([...document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"]')].some(ours)) {
+	document.querySelectorAll('link[rel~="icon"], link[rel^="apple-touch-icon"], link[rel="mask-icon"]').forEach((link) => {
+		if (!ours(link)) {
+			link.remove()
+		}
+	})
+}
+
 // Nextcloud adds its own web app manifest to every page, with a single icon size, and browsers
 // use the first one they find. Town Square's own manifest (192 and 512 pixel icons, a maskable
 // icon) is what makes the phone's "install" offer work, so it is the only one left.

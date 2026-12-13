@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.1
+- The browser tab and "Add to Home Screen" now show Town Square's icon. Nextcloud's own icons were being used instead. Icon addresses carry the app version, so an upgrade is not hidden by a cached copy.
+
 ## 0.3.0
 - Dashboard widget: the newest posts from people you follow, with new ones marked.
 - Fixed the Comment button in the feed doing nothing; it now opens the post with the comment box focused.
