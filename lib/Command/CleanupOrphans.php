@@ -48,7 +48,7 @@ class CleanupOrphans extends Command {
 		}
 
 		if (!$input->getOption('force')) {
-			$output->writeln('Run again with --force to delete their posts, images, comments, likes and follows.');
+			$output->writeln('Run again with --force to delete their posts, photos, videos, comments, likes and follows.');
 			return Command::SUCCESS;
 		}
 

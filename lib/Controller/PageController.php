@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\TownSquare\Controller;
 
 use OCA\TownSquare\AppInfo\Application;
+use OCA\TownSquare\Service\MediaTools;
 use OCA\TownSquare\Service\NotificationPreferences;
 use OCA\TownSquare\Service\PostService;
 use OCA\TownSquare\Service\SettingsService;
@@ -33,6 +34,7 @@ class PageController extends Controller {
 		private IInitialState $initialState,
 		private PostService $posts,
 		private SettingsService $settings,
+		private MediaTools $tools,
 		private NotificationPreferences $preferences,
 		private IURLGenerator $urlGenerator,
 		private IAppManager $appManager,
@@ -50,9 +52,15 @@ class PageController extends Controller {
 			'displayName' => $this->posts->displayName((string)$this->userId),
 		]);
 		$this->initialState->provideInitialState('preferences', $this->preferences->all((string)$this->userId));
+		$capabilities = $this->tools->capabilities();
 		$this->initialState->provideInitialState('config', [
 			'maxImagesPerPost' => $this->settings->getMaxImagesPerPost(),
 			'maxImageMb' => (int)($this->settings->getMaxImageBytes() / 1024 / 1024),
+			'maxVideoMb' => (int)($this->settings->getMaxVideoBytes() / 1024 / 1024),
+			'maxVideoSeconds' => $this->settings->getMaxVideoSeconds(),
+			// Whether this server can convert HEIC photos and handle videos. The picker hides what it cannot do.
+			'canConvertHeic' => $capabilities['heic']['ok'],
+			'canPostVideo' => $capabilities['video']['ok'],
 			'maxPostLength' => SettingsService::MAX_POST_LENGTH,
 			'maxCommentLength' => SettingsService::MAX_COMMENT_LENGTH,
 		]);

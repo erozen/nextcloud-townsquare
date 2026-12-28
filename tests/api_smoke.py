@@ -215,7 +215,7 @@ def occ(*args):
 
 
 def post(user, body='', images=()):
-    files = [('images[]', name, ctype, content) for name, ctype, content in images]
+    files = [('media[]', name, ctype, content) for name, ctype, content in images]
     return call('POST', '/api/posts', user, fields={'body': body}, files=files)
 
 
@@ -232,6 +232,246 @@ def town_square_files(user):
     return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
 
 
+def make_fixtures():
+    """Photos and clips for the media checks. Anything that cannot be made here is simply skipped."""
+    import io
+    import shutil
+    import tempfile
+    out = {'dir': tempfile.mkdtemp(prefix='ts-media-')}
+    try:
+        from PIL import Image
+    except ImportError:
+        return out
+    import random
+    random.seed(7)
+
+    def noise(w, h):
+        return Image.frombytes('RGB', (w, h), random.randbytes(w * h * 3))
+
+    # A phone-sized photo, tagged "rotate 90 degrees when showing". Big, because noise does not compress.
+    big = noise(4000, 3000)
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    buffer = io.BytesIO()
+    big.save(buffer, 'JPEG', quality=97, exif=exif)
+    out['big_jpeg'] = buffer.getvalue()
+
+    # An animation of three different frames, in each format that can carry one.
+    frames = [noise(64, 48).convert('P') for _ in range(3)]
+    for kind, fmt in (('gif', 'GIF'), ('apng', 'PNG'), ('webp', 'WEBP')):
+        buffer = io.BytesIO()
+        source = [f.convert('RGB') for f in frames] if fmt != 'GIF' else frames
+        source[0].save(buffer, fmt, save_all=True, append_images=source[1:], loop=0, duration=80)
+        out[kind] = buffer.getvalue()
+
+    try:
+        import pillow_heif
+        pillow_heif.register_heif_opener()
+        buffer = io.BytesIO()
+        noise(1600, 1200).save(buffer, 'HEIF', quality=60)
+        out['heic'] = buffer.getvalue()
+    except Exception:
+        pass
+
+    if shutil.which('ffmpeg'):
+        def clip(name, seconds, *extra, size='640x360'):
+            path = os.path.join(out['dir'], name)
+            command = ['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', f'testsrc=duration={seconds}:size={size}:rate=25',
+                       '-f', 'lavfi', '-i', f'sine=duration={seconds}', *extra, path]
+            if subprocess.run(command).returncode == 0:
+                out[name] = open(path, 'rb').read()
+        clip('short.mp4', 4, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac')
+        clip('long.mp4', 40, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', size='160x90')
+        clip('clip.webm', 3, '-c:v', 'libvpx', '-b:v', '300k', '-c:a', 'libvorbis')
+        # A phone filming sideways stores the picture unrotated plus a "turn 90 degrees" flag.
+        clip('plain.mp4', 3, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac')
+        if 'plain.mp4' in out:
+            path = os.path.join(out['dir'], 'rotated.mov')
+            subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-display_rotation', '90', '-i', os.path.join(out['dir'], 'plain.mp4'), '-c', 'copy', path])
+            if os.path.exists(path):
+                out['rotated.mov'] = open(path, 'rb').read()
+    return out
+
+
+def frame_count(data):
+    import io
+    from PIL import Image
+    return getattr(Image.open(io.BytesIO(data)), 'n_frames', 1)
+
+
+def media_checks():
+    fixtures = make_fixtures()
+    have_pil = 'big_jpeg' in fixtures
+
+    section('big phone photos are accepted and shrunk')
+    if have_pil:
+        big = fixtures['big_jpeg']
+        check(len(big) > 10 * 1024 * 1024, f'the test photo is over the old 10 MB limit ({len(big) // 1024 // 1024} MB)')
+        status, made, _ = post('alice', 'big photo', [('IMG_0001.jpg', 'image/jpeg', big)])
+        check(status == 200 and made['media'][0]['kind'] == 'image', 'a photo over 10 MB is accepted now')
+        item = made['media'][0]
+        check(max(item['width'], item['height']) <= 2560, 'it was scaled down to at most 2560 pixels')
+        check((item['width'], item['height']) == (2250 * 0 + item['width'], item['height']) and item['height'] > item['width'], 'the "rotate" tag was applied (a landscape photo became portrait)')
+        stored = call('GET', f'/api/media/{item["id"]}', 'bob')[1]
+        check(len(stored) < 12 * 1024 * 1024 and stored[:2] == b'\xff\xd8', f'and stored as a JPEG under 12 MB ({len(stored) // 1024} KB)')
+        check(b'Exif' not in stored[:64], 'with its metadata removed')
+        call('DELETE', f'/api/posts/{made["id"]}', 'alice')
+    else:
+        print('  (Pillow is missing: skipping the photo checks)')
+
+    section('HEIC photos are converted to JPEG')
+    if 'heic' in fixtures:
+        status, made, _ = post('alice', 'heic', [('IMG_0100.HEIC', 'image/heic', fixtures['heic'])])
+        if status == 400:
+            print('  (this server cannot convert HEIC: checking the refusal instead)')
+            check('HEIC' in json.dumps(made) or 'convert' in json.dumps(made), 'a clear message says why')
+        else:
+            item = made['media'][0]
+            check(status == 200 and item['mime'] == 'image/jpeg', 'a HEIC photo comes out as image/jpeg')
+            check((item['width'], item['height']) == (1600, 1200), 'with its size kept')
+            stored = call('GET', f'/api/media/{item["id"]}', 'bob')[1]
+            check(stored[:2] == b'\xff\xd8', 'the stored file really is a JPEG')
+            names = town_square_files('alice')
+            check(names is None or not any(n.lower().endswith(('.heic', '.heif')) for n in names), 'no HEIC file is left in the Files folder')
+            call('DELETE', f'/api/posts/{made["id"]}', 'alice')
+        count = len(feed_ids('alice')[1]['posts'])
+        status, data, _ = post('alice', 'fake', [('x.heic', 'image/heic', b'\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic' + b'\x00' * 64)])
+        check(status == 400 and isinstance(data, dict) and 'x.heic' in data.get('message', ''), 'a broken HEIC file is refused, naming the file')
+        check(len(feed_ids('alice')[1]['posts']) == count, 'and nothing is posted')
+    else:
+        print('  (cannot make HEIC fixtures here: skipping)')
+
+    section('animations keep moving')
+    if have_pil:
+        for kind, name, ctype in (('gif', 'loop.gif', 'image/gif'), ('apng', 'loop.png', 'image/png'), ('webp', 'loop.webp', 'image/webp')):
+            status, made, _ = post('alice', kind, [(name, ctype, fixtures[kind])])
+            if status != 200:
+                check(False, f'an animated {kind} is accepted ({made})')
+                continue
+            item = made['media'][0]
+            check(item['animated'] is True, f'an animated {kind} is recognised as an animation')
+            check(frame_count(call('GET', f'/api/media/{item["id"]}', 'bob')[1]) == 3, f'and all 3 frames of the {kind} are kept')
+            thumb = call('GET', f'/api/media/{item["id"]}?w=20', 'bob')[1]
+            check(frame_count(thumb) == 3, f'asking for a small version of the {kind} does not flatten it')
+            call('DELETE', f'/api/posts/{made["id"]}', 'alice')
+        count = len(feed_ids('alice')[1]['posts'])
+        still = post('alice', 'still gif', [('still.gif', 'image/gif', GIF_1x1)])
+        check(still[0] == 200 and still[1]['media'][0]['animated'] is False, 'a one-frame GIF is not marked as an animation')
+        call('DELETE', f'/api/posts/{still[1]["id"]}', 'alice')
+
+    section('short videos')
+    if 'short.mp4' in fixtures:
+        status, made, _ = post('alice', 'a video', [('MOV_0001.mp4', 'video/mp4', fixtures['short.mp4'])])
+        check(status == 200 and made['media'][0]['kind'] == 'video' and made['media'][0]['mime'] == 'video/mp4', 'a short video is accepted')
+        video = made['media'][0]
+        check(3 <= video['duration'] <= 5 and video['poster'] is True, 'its length is recorded and it has a poster picture')
+        status, data, headers = call('GET', f'/api/media/{video["id"]}', 'bob')
+        check(status == 200 and data[4:8] == b'ftyp' and headers.get('Accept-Ranges') == 'bytes', 'it is served as MP4 with range support')
+        check(headers.get('X-Content-Type-Options') == 'nosniff' and "sandbox" in (headers.get('Content-Security-Policy') or ''), 'with nosniff and a locked-down content policy')
+        moov, mdat = data.find(b'moov'), data.find(b'mdat')
+        check(0 < moov < mdat, 'the index is at the front, so it starts playing before it has downloaded')
+        status, part, headers = call_range(f'/api/media/{video["id"]}', 'bob', 'bytes=100-199')
+        check(status == 206 and len(part) == 100 and headers.get('Content-Range', '').startswith('bytes 100-199/'), 'a byte range gets a 206 with just those bytes')
+        check(call_range(f'/api/media/{video["id"]}', 'bob', 'bytes=999999999-')[0] == 416, 'a range past the end gets a 416')
+        poster = call('GET', f'/api/media/{video["id"]}?poster=1', 'bob')
+        check(poster[0] == 200 and poster[1][:2] == b'\xff\xd8', 'the poster is a JPEG')
+        check(call('GET', '/api/media/' + str(video['id']), 'bob')[0] == 200, 'other people can watch it')
+        status, data, _ = post('alice', 'two videos', [('a.mp4', 'video/mp4', fixtures['short.mp4']), ('b.mp4', 'video/mp4', fixtures['short.mp4'])])
+        check(status == 400 and 'one video' in data.get('message', ''), 'a second video in the same post is refused')
+        check(post('alice', 'mixed', [('a.mp4', 'video/mp4', fixtures['short.mp4']), ('p.jpg', 'image/jpeg', JPEG_40x20)])[0] == 200, 'a video and a photo can go together')
+        files_before = town_square_files('alice')
+        call('DELETE', f'/api/posts/{made["id"]}', 'alice')
+        files_after = town_square_files('alice')
+        check(files_before is None or len(files_after) == len(files_before) - 2, 'deleting the post removes the video and its poster')
+        check(call('GET', f'/api/media/{video["id"]}', 'bob')[0] == 404, 'and the video is gone')
+    if 'long.mp4' in fixtures:
+        count = len(feed_ids('alice')[1]['posts'])
+        status, data, _ = post('alice', 'too long', [('long.mp4', 'video/mp4', fixtures['long.mp4'])])
+        check(status == 400 and 'second' in data.get('message', ''), f'a 40 second video is refused with a clear message ({data.get("message") if isinstance(data, dict) else data})')
+        check(len(feed_ids('alice')[1]['posts']) == count, 'and nothing is posted')
+    if 'clip.webm' in fixtures:
+        status, made, _ = post('alice', 'webm', [('clip.webm', 'video/webm', fixtures['clip.webm'])])
+        check(status == 200 and made['media'][0]['mime'] == 'video/mp4', 'a WebM video is converted to MP4')
+        call('DELETE', f'/api/posts/{made["id"]}', 'alice')
+    if 'rotated.mov' in fixtures:
+        status, made, _ = post('alice', 'mov', [('IMG_1.MOV', 'video/quicktime', fixtures['rotated.mov'])])
+        check(status == 200 and made['media'][0]['height'] > made['media'][0]['width'], 'a QuickTime video flagged "rotate 90" is stored upright')
+        call('DELETE', f'/api/posts/{made["id"]}', 'alice')
+    count = len(feed_ids('alice')[1]['posts'])
+    status, data, _ = post('alice', 'fake video', [('fake.mp4', 'video/mp4', b'not a video at all' * 100)])
+    check(status == 400 and 'fake.mp4' in data.get('message', ''), 'a file that only claims to be a video is refused, naming the file')
+    check(len(feed_ids('alice')[1]['posts']) == count, 'and nothing is posted')
+
+    section('files dressed up as videos cannot make the server read other files')
+    for name, content in (('hls.mp4', b'#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:5,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n'),
+                          ('concat.mp4', b"ffconcat version 1.0\nfile '/etc/passwd'\n"),
+                          ('sdp.mov', b'v=0\no=- 0 0 IN IP4 127.0.0.1\ns=x\nc=IN IP4 127.0.0.1\nm=video 5000 RTP/AVP 96\n'),
+                          ('page.jpg', b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')):
+        status, data, _ = post('alice', 'x', [(name, 'video/mp4', content)])
+        check(status == 400, f'a {name.split(".")[0]} playlist or script posing as media is refused')
+
+    section('photos and videos in comments')
+    status, parent, _ = post('alice', 'comment on this')
+    pid = parent['id']
+    status, c, _ = call('POST', f'/api/posts/{pid}/comments', 'bob', fields={'body': 'nice'}, files=[('media[]', 'p.jpg', 'image/jpeg', JPEG_40x20)])
+    check(status == 200 and len(c['media']) == 1 and c['media'][0]['kind'] == 'image', 'a comment can carry a photo')
+    status, only, _ = call('POST', f'/api/posts/{pid}/comments', 'bob', fields={'body': ''}, files=[('media[]', 'p.jpg', 'image/jpeg', JPEG_40x20)])
+    check(status == 200 and only['body'] == '', 'a comment may be only a photo')
+    check(call('POST', f'/api/posts/{pid}/comments', 'bob', fields={'body': ''}, files=[])[0] == 400, 'a comment with neither text nor media is refused')
+    listed = call('GET', f'/api/posts/{pid}/comments', 'alice')[1]
+    check(len(listed) == 2 and all(len(x['media']) == 1 for x in listed), 'comments are listed with their media')
+    check(call('GET', f'/api/posts/{pid}', 'alice')[1]['media'] == [], "a comment's media does not show up on the post itself")
+    check(call('GET', f'/api/media/{c["media"][0]["id"]}', 'alice')[0] == 200, 'the post author can see it')
+    mine = town_square_files('bob')
+    check(mine is None or len(mine) >= 2, "the file is stored in the commenter's own folder")
+    if 'heic' in fixtures:
+        status, h, _ = call('POST', f'/api/posts/{pid}/comments', 'bob', fields={'body': 'heic'}, files=[('media[]', 'a.heic', 'image/heic', fixtures['heic'])])
+        check(status in (200, 400), 'HEIC in a comment gets the same treatment as in a post')
+        if status == 200:
+            check(h['media'][0]['mime'] == 'image/jpeg', 'and is converted')
+    if 'short.mp4' in fixtures:
+        status, v, _ = call('POST', f'/api/posts/{pid}/comments', 'bob', fields={'body': 'video'}, files=[('media[]', 'v.mp4', 'video/mp4', fixtures['short.mp4'])])
+        check(status == 200 and v['media'][0]['kind'] == 'video', 'a comment can carry a video')
+    before = town_square_files('bob')
+    check(call('DELETE', f'/api/comments/{c["id"]}', 'bob')[0] == 200, 'the commenter deletes the comment')
+    check(call('GET', f'/api/media/{c["media"][0]["id"]}', 'alice')[0] == 404, "and its photo is gone")
+    if before is not None:
+        check(len(town_square_files('bob')) == len(before) - 1, "its file was removed from bob's folder")
+    before = town_square_files('bob')
+    check(call('DELETE', f'/api/posts/{pid}', 'alice')[0] == 200, 'the post is deleted with the remaining comments')
+    if before is not None:
+        check(len(town_square_files('bob')) < len(before) and len(town_square_files('bob')) == 0, "all of the comments' files are removed too")
+
+    section('limits and status reported to the admin')
+    status, data, _ = call('GET', '/api/admin/settings', 'admin')
+    check(status == 200 and data['maxImageMb'] == 50 and data['maxVideoSeconds'] == 30 and data['maxVideoMb'] >= 5, 'the defaults are 50 MB photos and 30 second videos')
+    check('capabilities' in data and 'heic' in data['capabilities'] and 'video' in data['capabilities'] and 'php' in data['capabilities'], 'the admin page is told what this server can do')
+    status, data, _ = call('PUT', '/api/admin/settings', 'admin', {'autoFollowGroups': [], 'maxImagesPerPost': 10, 'maxImageMb': 50, 'maxVideoMb': 2, 'maxVideoSeconds': 30})
+    check(status == 400, 'a video limit below the minimum is refused')
+    status, data, _ = call('PUT', '/api/admin/settings', 'admin', {'autoFollowGroups': [], 'maxImagesPerPost': 10, 'maxImageMb': 50, 'maxVideoMb': 300, 'maxVideoSeconds': 10})
+    check(status == 200 and data['maxVideoSeconds'] == 10, 'the video length can be changed')
+    if 'short.mp4' in fixtures:
+        # The 4 second clip is within 10 s; a 12 s one is not.
+        probe = os.path.join(fixtures['dir'], 'twelve.mp4')
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=duration=12:size=160x90:rate=10', '-pix_fmt', 'yuv420p', probe])
+        status, data, _ = post('alice', 'twelve', [('twelve.mp4', 'video/mp4', open(probe, 'rb').read())])
+        check(status == 400, 'the new, shorter limit is enforced')
+    call('PUT', '/api/admin/settings', 'admin', {'autoFollowGroups': [], 'maxImagesPerPost': 10, 'maxImageMb': 50, 'maxVideoMb': 300, 'maxVideoSeconds': 30})
+    import shutil
+    shutil.rmtree(fixtures['dir'], ignore_errors=True)
+
+
+def call_range(path, user, header):
+    password = ADMIN_PASSWORD if user == 'admin' else PASSWORD
+    request = urllib.request.Request(BASE + path, headers={'OCS-APIREQUEST': 'true', 'Range': header,
+                                     'Authorization': 'Basic ' + base64.b64encode(f'{user}:{password}'.encode()).decode()})
+    try:
+        response = urllib.request.urlopen(request)
+    except urllib.error.HTTPError as error:
+        response = error
+    return response.status, response.read(), response.headers
+
+
 def main():
     section('logged-out requests are refused with 401, not a server error')
     endpoints = [('GET', '/api/feed'), ('POST', '/api/posts'), ('GET', '/api/posts/1'), ('DELETE', '/api/posts/1'),
@@ -239,7 +479,7 @@ def main():
                  ('POST', '/api/posts/1/comments'), ('DELETE', '/api/comments/1'), ('GET', '/api/people'),
                  ('GET', '/api/users/alice'), ('GET', '/api/users/alice/posts'), ('GET', '/api/users/alice/followers'),
                  ('GET', '/api/users/alice/following'), ('POST', '/api/users/alice/follow'),
-                 ('DELETE', '/api/users/alice/follow'), ('GET', '/api/images/1'), ('GET', '/api/admin/settings'),
+                 ('DELETE', '/api/users/alice/follow'), ('GET', '/api/media/1'), ('GET', '/api/admin/settings'),
                  ('PUT', '/api/admin/settings'), ('POST', '/api/admin/sync'), ('GET', '/api/admin/groups')]
     statuses = {}
     for method, path in endpoints:
@@ -264,7 +504,7 @@ def main():
     section('posting text')
     status, bob_post, _ = post('bob', 'hello from bob')
     check(status == 200 and bob_post['body'] == 'hello from bob' and bob_post['author']['uid'] == 'bob', 'bob can post text')
-    check(bob_post['images'] == [] and bob_post['likeCount'] == 0 and bob_post['canDelete'] is True, 'new post has no images/likes and is deletable by author')
+    check(bob_post['media'] == [] and bob_post['likeCount'] == 0 and bob_post['canDelete'] is True, 'new post has no images/likes and is deletable by author')
     check(post('bob', '   ')[0] == 400, 'an empty post is rejected')
     check(post('bob', 'x' * 5001)[0] == 400, 'an over-long post is rejected')
 
@@ -332,19 +572,19 @@ def main():
 
     section('images')
     status, with_images, _ = post('alice', 'two pictures', [('a.jpg', 'image/jpeg', JPEG_40x20), ('b.png', 'image/png', png(16, 8))])
-    check(status == 200 and len(with_images['images']) == 2, 'a post can carry several images')
-    check([(i['width'], i['height']) for i in with_images['images']] == [(40, 20), (16, 8)], 'image dimensions are recorded')
+    check(status == 200 and len(with_images['media']) == 2, 'a post can carry several images')
+    check([(i['width'], i['height']) for i in with_images['media']] == [(40, 20), (16, 8)], 'image dimensions are recorded')
 
     status, only_image, _ = post('alice', '', [('c.gif', 'image/gif', GIF_1x1)])
-    check(status == 200 and only_image['body'] == '' and len(only_image['images']) == 1, 'an image-only post (no text) is allowed')
+    check(status == 200 and only_image['body'] == '' and len(only_image['media']) == 1, 'an image-only post (no text) is allowed')
 
-    image_id = with_images['images'][0]['id']
-    status, content, headers = call('GET', f'/api/images/{image_id}', 'bob')
+    image_id = with_images['media'][0]['id']
+    status, content, headers = call('GET', f'/api/media/{image_id}', 'bob')
     check(status == 200 and headers.get_content_type() == 'image/jpeg' and isinstance(content, bytes), "another user can load alice's image")
     check(headers.get('X-Content-Type-Options') == 'nosniff', 'images are served with nosniff')
-    status, small, headers = call('GET', f'/api/images/{image_id}?w=16', 'bob')
+    status, small, headers = call('GET', f'/api/media/{image_id}?w=16', 'bob')
     check(status == 200 and headers.get_content_type().startswith('image/'), 'a resized preview can be requested')
-    check(call('GET', '/api/images/999999', 'bob')[0] == 404, 'a missing image gives 404')
+    check(call('GET', '/api/media/999999', 'bob')[0] == 404, 'a missing image gives 404')
 
     status, body, _ = post('alice', 'svg', [('x.svg', 'image/svg+xml', b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')])
     check(status == 400, 'SVG uploads are refused (script risk)')
@@ -359,9 +599,9 @@ def main():
     check(SECRET in exif_jpeg, '(test fixture really contains the secret)')
     status, exif_post, _ = post('alice', 'rotated phone photo', [('phone.jpg', 'image/jpeg', exif_jpeg)])
     check(status == 200, 'a JPEG with EXIF data is accepted')
-    stored = call('GET', f'/api/images/{exif_post["images"][0]["id"]}', 'bob')[1]
+    stored = call('GET', f'/api/media/{exif_post["media"][0]["id"]}', 'bob')[1]
     check(isinstance(stored, bytes) and SECRET not in stored and b'Exif' not in stored, 'the stored image no longer contains the EXIF block')
-    check((exif_post['images'][0]['width'], exif_post['images'][0]['height']) == (20, 40), 'the EXIF rotation was applied before stripping (40x20 -> 20x40)')
+    check((exif_post['media'][0]['width'], exif_post['media'][0]['height']) == (20, 40), 'the EXIF rotation was applied before stripping (40x20 -> 20x40)')
 
     section('oversized images are refused before they are decoded')
     last_id = feed_ids('alice')[1]['posts'][0]['id']
@@ -396,12 +636,12 @@ def main():
     META_SECRET = b'lat=-36.85 lon=174.76 owner=alice'
 
     def stored(image):
-        return call('GET', f'/api/images/{image["id"]}', 'bob')[1]
+        return call('GET', f'/api/media/{image["id"]}', 'bob')[1]
 
     original = png_with_metadata(META_SECRET)
     status, p, _ = post('alice', 'png', [('m.png', 'image/png', original)])
     check(status == 200, 'a PNG with text and EXIF chunks is accepted')
-    cleaned = stored(p['images'][0])
+    cleaned = stored(p['media'][0])
     check(isinstance(cleaned, bytes) and META_SECRET not in cleaned, 'PNG: text, EXIF and trailing data are gone')
     check(cleaned.startswith(b'\x89PNG') and b'IDAT' in cleaned and cleaned.endswith(b'IEND' + struct.pack('>I', zlib.crc32(b'IEND') & 0xFFFFFFFF)), 'PNG: still a complete PNG')
     check(b'tEXt' not in cleaned and b'eXIf' not in cleaned and b'tIME' not in cleaned, 'PNG: metadata chunk types are removed')
@@ -410,7 +650,7 @@ def main():
     original = webp_with_metadata(META_SECRET)
     status, p, _ = post('alice', 'webp', [('m.webp', 'image/webp', original)])
     check(status == 200, 'a WebP with EXIF and XMP is accepted')
-    cleaned = stored(p['images'][0])
+    cleaned = stored(p['media'][0])
     check(isinstance(cleaned, bytes) and META_SECRET not in cleaned and b'EXIF' not in cleaned and b'XMP ' not in cleaned, 'WebP: EXIF and XMP are gone')
     check(cleaned.startswith(b'RIFF') and cleaned[8:12] == b'WEBP' and b'VP8L' in cleaned, 'WebP: still a WebP with its picture')
     check(struct.unpack('<I', cleaned[4:8])[0] == len(cleaned) - 8, 'WebP: the container size is correct')
@@ -419,7 +659,7 @@ def main():
     original = gif_with_metadata(META_SECRET)
     status, p, _ = post('alice', 'gif', [('m.gif', 'image/gif', original)])
     check(status == 200, 'a GIF with a comment and XMP block is accepted')
-    cleaned = stored(p['images'][0])
+    cleaned = stored(p['media'][0])
     check(isinstance(cleaned, bytes) and META_SECRET not in cleaned and b'XMP Data' not in cleaned, 'GIF: comment and XMP are gone')
     check(cleaned.startswith(b'GIF89a') and cleaned.endswith(b'\x3B') and b'NETSCAPE2.0' in cleaned and b'\x21\xF9\x04' in cleaned, 'GIF: still a GIF and the looping and timing blocks are kept')
 
@@ -517,12 +757,14 @@ def main():
     check(all(int(i['sinceId']) < first['id'] for i in older) and not any('widget probe' in i['subtitle'] for i in older), 'asking for more continues after the last item')
     call('DELETE', f'/api/posts/{first["id"]}', 'alice')
 
+    media_checks()
+
     section('deleting posts and their files')
     before_files = town_square_files('alice')
     check(call('DELETE', f'/api/posts/{with_images["id"]}', 'bob')[0] == 403, "other users cannot delete alice's post")
     check(call('DELETE', f'/api/posts/{with_images["id"]}', 'alice')[0] == 200, 'alice can delete her post')
     check(call('GET', f'/api/posts/{with_images["id"]}', 'alice')[0] == 404, 'the deleted post is gone')
-    check(call('GET', f'/api/images/{image_id}', 'bob')[0] == 404, 'its images are gone too')
+    check(call('GET', f'/api/media/{image_id}', 'bob')[0] == 404, 'its images are gone too')
     if before_files is not None:
         after_files = town_square_files('alice')
         check(len(after_files) == len(before_files) - 2, "its image files were removed from alice's Files folder")
@@ -530,20 +772,20 @@ def main():
 
     section('admin settings and group auto-follow')
     check(call('GET', '/api/admin/settings', 'alice')[0] == 403, 'normal users cannot read admin settings')
-    check(call('PUT', '/api/admin/settings', 'alice', {'autoFollowGroups': [], 'maxImagesPerPost': 10, 'maxImageMb': 10})[0] == 403, 'normal users cannot change admin settings')
-    status, data, _ = call('PUT', '/api/admin/settings', 'admin', {'autoFollowGroups': ['no-such-group'], 'maxImagesPerPost': 10, 'maxImageMb': 10})
+    check(call('PUT', '/api/admin/settings', 'alice', {'autoFollowGroups': [], 'maxImagesPerPost': 10, 'maxImageMb': 50})[0] == 403, 'normal users cannot change admin settings')
+    status, data, _ = call('PUT', '/api/admin/settings', 'admin', {'autoFollowGroups': ['no-such-group'], 'maxImagesPerPost': 10, 'maxImageMb': 50})
     check(status == 400, 'an unknown group is rejected')
-    status, data, _ = call('PUT', '/api/admin/settings', 'admin', {'autoFollowGroups': [], 'maxImagesPerPost': 0, 'maxImageMb': 10})
+    status, data, _ = call('PUT', '/api/admin/settings', 'admin', {'autoFollowGroups': [], 'maxImagesPerPost': 0, 'maxImageMb': 50})
     check(status == 400, 'out-of-range limits are rejected')
 
     if OCC:
         # Start from "no auto-follow groups" so a setting left by an earlier run cannot
         # make the join listener sync members before the explicit save below.
-        call('PUT', '/api/admin/settings', 'admin', {'autoFollowGroups': [], 'maxImagesPerPost': 10, 'maxImageMb': 10})
+        call('PUT', '/api/admin/settings', 'admin', {'autoFollowGroups': [], 'maxImagesPerPost': 10, 'maxImageMb': 50})
         occ('group:add', 'family')
         occ('group:adduser', 'family', 'carol')
         occ('group:adduser', 'family', 'dave')
-        status, data, _ = call('PUT', '/api/admin/settings', 'admin', {'autoFollowGroups': ['family'], 'maxImagesPerPost': 10, 'maxImageMb': 10})
+        status, data, _ = call('PUT', '/api/admin/settings', 'admin', {'autoFollowGroups': ['family'], 'maxImagesPerPost': 10, 'maxImageMb': 50})
         check(status == 200 and data['autoFollowGroups'] == ['family'] and data['followsCreated'] == 2, 'saving the group list follows everyone in it straight away')
         carol = {p['uid']: p for p in call('GET', '/api/people', 'carol')[1]}
         check(carol['dave']['following'] and carol['dave']['followsYou'], 'group members follow each other both ways')

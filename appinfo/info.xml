@@ -6,7 +6,8 @@
 	<summary>A small, self-contained social feed for the people on your Nextcloud</summary>
 	<description><![CDATA[Town Square turns your Nextcloud into a small private social network.
 
-* Post text and images (several per post)
+* Post text, photos, short videos and animated GIFs, in posts and comments
+* Phone photos (including HEIC) are converted and shrunk for you
 * A strictly chronological feed of the people you follow
 * Follow anyone on the instance, no approval needed
 * Like and comment on posts
@@ -18,7 +19,7 @@
 * No federation, no tracking, no algorithm: everything stays on your server
 
 Images are stored in a `Town Square` folder in the author's own Nextcloud files, so they count towards the author's quota and are included in your normal backups.]]></description>
-	<version>0.3.1</version>
+	<version>1.0.0</version>
 	<licence>agpl</licence>
 	<author homepage="https://github.com/erozen">erozen</author>
 	<namespace>TownSquare</namespace>

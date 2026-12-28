@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\TownSquare\Controller;
 
 use OCA\TownSquare\Service\FollowService;
+use OCA\TownSquare\Service\MediaTools;
 use OCA\TownSquare\Service\SettingsService;
 use OCP\AppFramework\Http\DataResponse;
 use OCP\IGroupManager;
@@ -24,6 +25,7 @@ class AdminController extends ApiController {
 		LoggerInterface $logger,
 		private SettingsService $settings,
 		private FollowService $follows,
+		private MediaTools $tools,
 		private IGroupManager $groupManager,
 	) {
 		parent::__construct($request, $logger);
@@ -37,6 +39,7 @@ class AdminController extends ApiController {
 				fn (string $gid) => ['id' => $gid, 'displayName' => $this->groupManager->get($gid)?->getDisplayName() ?? $gid],
 				$settings['autoFollowGroups'],
 			);
+			$settings['capabilities'] = $this->capabilities();
 			return $settings;
 		});
 	}
@@ -44,13 +47,38 @@ class AdminController extends ApiController {
 	/**
 	 * @param string[] $autoFollowGroups
 	 */
-	public function setSettings(array $autoFollowGroups = [], int $maxImagesPerPost = 10, int $maxImageMb = 10): DataResponse {
-		return $this->respond(function () use ($autoFollowGroups, $maxImagesPerPost, $maxImageMb) {
-			$this->settings->save($autoFollowGroups, $maxImagesPerPost, $maxImageMb);
+	public function setSettings(
+		array $autoFollowGroups = [],
+		int $maxImagesPerPost = SettingsService::DEFAULT_MAX_IMAGES,
+		int $maxImageMb = SettingsService::DEFAULT_MAX_IMAGE_MB,
+		int $maxVideoMb = SettingsService::DEFAULT_MAX_VIDEO_MB,
+		int $maxVideoSeconds = SettingsService::DEFAULT_MAX_VIDEO_SECONDS,
+	): DataResponse {
+		return $this->respond(function () use ($autoFollowGroups, $maxImagesPerPost, $maxImageMb, $maxVideoMb, $maxVideoSeconds) {
+			$this->settings->save($autoFollowGroups, $maxImagesPerPost, $maxImageMb, $maxVideoMb, $maxVideoSeconds);
 			// Apply a changed group list immediately rather than waiting for the next join.
 			$created = $this->follows->syncAllGroups();
-			return $this->settings->getAll() + ['followsCreated' => $created];
+			return $this->settings->getAll() + ['followsCreated' => $created, 'capabilities' => $this->capabilities()];
 		});
+	}
+
+	/**
+	 * What this server can do with media, and the PHP limits that apply to uploads, for the settings page.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function capabilities(): array {
+		$found = $this->tools->capabilities();
+		return [
+			'heic' => $found['heic'],
+			'video' => ['ok' => $found['video']['ok'], 'version' => $found['video']['version']],
+			'gd' => $found['gd'],
+			'php' => [
+				'uploadMaxFilesize' => (string)ini_get('upload_max_filesize'),
+				'postMaxSize' => (string)ini_get('post_max_size'),
+				'memoryLimit' => (string)ini_get('memory_limit'),
+			],
+		];
 	}
 
 	public function searchGroups(string $search = ''): DataResponse {

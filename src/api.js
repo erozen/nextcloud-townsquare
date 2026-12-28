@@ -29,12 +29,20 @@ export function avatarUrl(uid, size = 64) {
 }
 
 /**
- * @param {number} id image id
- * @param {number} [width] when given, ask the server for a resized version
+ * @param {number} id media id
+ * @param {number} [width] when given, ask the server for a resized version (photos only)
  * @return {string}
  */
-export function imageUrl(id, width = 0) {
-	return url('/api/images/' + id) + (width ? '?w=' + width : '')
+export function mediaUrl(id, width = 0) {
+	return url('/api/media/' + id) + (width ? '?w=' + width : '')
+}
+
+/**
+ * @param {number} id id of a video
+ * @return {string} the still picture shown before the video plays
+ */
+export function posterUrl(id) {
+	return url('/api/media/' + id) + '?poster=1'
 }
 
 // Feed and posts
@@ -43,15 +51,18 @@ export const getPost = (id) => body(axios.get(url('/api/posts/' + id)))
 export const deletePost = (id) => body(axios.delete(url('/api/posts/' + id)))
 
 /**
- * @param {string} text the post text
- * @param {File[]} files images to attach
+ * Send text and files as a multipart form, reporting upload progress.
+ *
+ * @param {string} path the endpoint
+ * @param {string} text the text
+ * @param {File[]} files photos or a video to attach
  * @param {(fraction: number) => void} [onProgress] upload progress from 0 to 1
  */
-export function createPost(text, files, onProgress) {
+function sendWithMedia(path, text, files, onProgress) {
 	const form = new FormData()
 	form.append('body', text)
-	files.forEach((file) => form.append('images[]', file))
-	return body(axios.post(url('/api/posts'), form, {
+	files.forEach((file) => form.append('media[]', file))
+	return body(axios.post(url(path), form, {
 		onUploadProgress: (event) => {
 			if (onProgress && event.total) {
 				onProgress(event.loaded / event.total)
@@ -60,11 +71,13 @@ export function createPost(text, files, onProgress) {
 	}))
 }
 
+export const createPost = (text, files, onProgress) => sendWithMedia('/api/posts', text, files, onProgress)
+
 // Likes and comments
 export const likePost = (id) => body(axios.post(url('/api/posts/' + id + '/like')))
 export const unlikePost = (id) => body(axios.delete(url('/api/posts/' + id + '/like')))
 export const getComments = (id) => body(axios.get(url('/api/posts/' + id + '/comments')))
-export const addComment = (id, text) => body(axios.post(url('/api/posts/' + id + '/comments'), { body: text }))
+export const addComment = (id, text, files = [], onProgress) => sendWithMedia('/api/posts/' + id + '/comments', text, files, onProgress)
 export const deleteComment = (id) => body(axios.delete(url('/api/comments/' + id)))
 
 // People

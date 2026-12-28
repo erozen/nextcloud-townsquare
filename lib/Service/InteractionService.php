@@ -11,6 +11,8 @@ use OCA\TownSquare\Db\Comment;
 use OCA\TownSquare\Db\CommentMapper;
 use OCA\TownSquare\Db\Like;
 use OCA\TownSquare\Db\LikeMapper;
+use OCA\TownSquare\Db\Media;
+use OCA\TownSquare\Db\MediaMapper;
 use OCA\TownSquare\Exception\ForbiddenException;
 use OCA\TownSquare\Exception\NotFoundException;
 use OCA\TownSquare\Exception\ValidationException;
@@ -19,12 +21,14 @@ use OCP\DB\Exception as DbException;
 use OCP\IGroupManager;
 
 /**
- * Likes and comments. Anyone who can see a post can like and comment on it.
+ * Likes and comments. Anyone who can see a post can like and comment on it, with text, photos or a video.
  */
 class InteractionService {
 	public function __construct(
 		private LikeMapper $likes,
 		private CommentMapper $comments,
+		private MediaMapper $mediaMapper,
+		private MediaService $media,
 		private PostService $posts,
 		private IGroupManager $groupManager,
 		private NotificationService $notifications,
@@ -83,26 +87,32 @@ class InteractionService {
 			fn (Comment $c) => $this->posts->accountExists($c->getUserId()),
 		);
 
+		$media = $this->mediaMapper->findByCommentIds(array_map(fn (Comment $c) => $c->getId(), $visible));
+
 		return array_values(array_map(
-			fn (Comment $c) => $this->format($c, $viewer, $post->getUserId(), $isAdmin),
+			fn (Comment $c) => $this->format($c, $viewer, $post->getUserId(), $isAdmin, $media[$c->getId()] ?? []),
 			$visible,
 		));
 	}
 
 	/**
+	 * @param list<mixed> $uploads the raw uploaded files of each form field that may hold photos or videos
 	 * @return array<string, mixed>
 	 * @throws NotFoundException
 	 * @throws ValidationException
 	 */
-	public function addComment(int $postId, string $uid, string $body): array {
+	public function addComment(int $postId, string $uid, string $body, array $uploads = []): array {
 		$post = $this->posts->find($postId);
 
 		$body = trim(str_replace(["\r\n", "\r"], "\n", $body));
-		if ($body === '') {
-			throw new ValidationException('A comment cannot be empty.');
-		}
 		if (mb_strlen($body) > SettingsService::MAX_COMMENT_LENGTH) {
 			throw new ValidationException(sprintf('Comments can be at most %d characters long.', SettingsService::MAX_COMMENT_LENGTH));
+		}
+
+		// Check, convert and clean every file before anything is written.
+		$files = $this->media->prepareUploads(...$uploads);
+		if ($body === '' && $files === []) {
+			throw new ValidationException('A comment needs some text, a photo or a video.');
 		}
 
 		$comment = new Comment();
@@ -112,9 +122,24 @@ class InteractionService {
 		$comment->setCreatedAt(time());
 		$comment = $this->comments->insert($comment);
 
+		$stored = [];
+		try {
+			foreach ($files as $position => $file) {
+				$stored[] = $this->media->store($uid, $postId, $comment->getId(), $position, $file);
+			}
+		} catch (\Throwable $e) {
+			// Do not leave a half-finished comment behind.
+			$this->media->deleteFiles($stored);
+			$this->mediaMapper->deleteByIds(array_map(fn (Media $m) => $m->getId(), $stored));
+			$this->comments->delete($comment);
+			throw $e;
+		} finally {
+			$this->media->discard($files);
+		}
+
 		$this->notifications->newComment($uid, $post->getUserId(), $postId);
 
-		return $this->format($comment, $uid, $post->getUserId(), $this->groupManager->isAdmin($uid));
+		return $this->format($comment, $uid, $post->getUserId(), $this->groupManager->isAdmin($uid), $stored);
 	}
 
 	/**
@@ -144,13 +169,17 @@ class InteractionService {
 			throw new ForbiddenException('You cannot delete this comment.');
 		}
 
+		$attached = $this->mediaMapper->findByCommentIds([$comment->getId()])[$comment->getId()] ?? [];
+		$this->media->deleteFiles($attached);
+		$this->mediaMapper->deleteByIds(array_map(fn (Media $m) => $m->getId(), $attached));
 		$this->comments->delete($comment);
 	}
 
 	/**
+	 * @param Media[] $media
 	 * @return array<string, mixed>
 	 */
-	private function format(Comment $comment, string $viewer, string $postAuthor, bool $isAdmin): array {
+	private function format(Comment $comment, string $viewer, string $postAuthor, bool $isAdmin, array $media = []): array {
 		return [
 			'id' => $comment->getId(),
 			'postId' => $comment->getPostId(),
@@ -160,6 +189,7 @@ class InteractionService {
 			],
 			'body' => $comment->getBody() ?? '',
 			'createdAt' => $comment->getCreatedAt(),
+			'media' => array_map(fn (Media $m) => $this->media->describe($m), $media),
 			'canDelete' => $isAdmin || $comment->getUserId() === $viewer || $postAuthor === $viewer,
 		];
 	}

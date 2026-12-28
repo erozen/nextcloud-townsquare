@@ -41,14 +41,14 @@ class PostController extends ApiController {
 	}
 
 	/**
-	 * Multipart form: "body" (text) and "images[]" (files).
+	 * Multipart form: "body" (text) and "media[]" (photos and videos). "images[]" is accepted as well.
 	 */
 	#[NoAdminRequired]
 	public function create(string $body = ''): DataResponse {
 		return $this->respond(fn () => $this->posts->create(
 			$this->userId,
 			$body,
-			$this->request->getUploadedFile('images'),
+			[$this->request->getUploadedFile('media'), $this->request->getUploadedFile('images')],
 		));
 	}
 
@@ -82,7 +82,12 @@ class PostController extends ApiController {
 
 	#[NoAdminRequired]
 	public function addComment(int $id, string $body = ''): DataResponse {
-		return $this->respond(fn () => $this->interactions->addComment($id, $this->userId, $body));
+		return $this->respond(fn () => $this->interactions->addComment(
+			$id,
+			$this->userId,
+			$body,
+			[$this->request->getUploadedFile('media'), $this->request->getUploadedFile('images')],
+		));
 	}
 
 	#[NoAdminRequired]

@@ -13,13 +13,13 @@ import NcAvatar from '@nextcloud/vue/components/NcAvatar'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDateTime from '@nextcloud/vue/components/NcDateTime'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
-import NcRichText from '@nextcloud/vue/components/NcRichText'
 import CommentIcon from 'vue-material-design-icons/CommentOutline.vue'
 import DeleteIcon from 'vue-material-design-icons/DeleteOutline.vue'
 import HeartIcon from 'vue-material-design-icons/Heart.vue'
 import HeartOutlineIcon from 'vue-material-design-icons/HeartOutline.vue'
 import { deletePost, errorMessage, likePost, unlikePost } from '../api.js'
-import ImageGrid from './ImageGrid.vue'
+import LinkedText from './LinkedText.vue'
+import MediaGrid from './MediaGrid.vue'
 
 const props = defineProps({
 	/** The post as returned by the API. */
@@ -110,10 +110,10 @@ const deleteButtons = [
 		</header>
 
 		<div v-if="post.body" class="ts-post__body">
-			<NcRichText :text="post.body" :autolink="true" :use-markdown="false" />
+			<LinkedText :text="post.body" />
 		</div>
 
-		<ImageGrid v-if="post.images.length" :images="post.images" />
+		<MediaGrid v-if="post.media.length" :media="post.media" />
 
 		<footer class="ts-post__footer">
 			<NcButton
@@ -157,7 +157,7 @@ const deleteButtons = [
 		<NcDialog
 			v-if="confirmDelete"
 			:name="t('townsquare', 'Delete this post?')"
-			:message="t('townsquare', 'This also removes its images, likes and comments. It cannot be undone.')"
+			:message="t('townsquare', 'This also removes its photos, videos, likes and comments. It cannot be undone.')"
 			:buttons="deleteButtons"
 			@closing="confirmDelete = false" />
 	</article>

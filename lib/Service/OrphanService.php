@@ -24,6 +24,7 @@ class OrphanService {
 		['townsquare_posts', 'user_id'],
 		['townsquare_comments', 'user_id'],
 		['townsquare_likes', 'user_id'],
+		['townsquare_images', 'user_id'],
 		['townsquare_follows', 'follower_id'],
 		['townsquare_follows', 'followee_id'],
 	];
@@ -44,7 +45,7 @@ class OrphanService {
 		$ids = [];
 		foreach (self::COLUMNS as [$table, $column]) {
 			$qb = $this->db->getQueryBuilder();
-			$qb->selectDistinct($column)->from($table);
+			$qb->selectDistinct($column)->from($table)->where($qb->expr()->isNotNull($column));
 			$result = $qb->executeQuery();
 			foreach ($result->fetchAll(\PDO::FETCH_COLUMN) as $id) {
 				$ids[(string)$id] = true;

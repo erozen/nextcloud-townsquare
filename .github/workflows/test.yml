@@ -24,6 +24,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Link detection tests
+        run: node tests/links.test.mjs
 
   api:
     # Installs a real Nextcloud and runs tests/api_smoke.py against it.
@@ -43,12 +45,18 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: gd, sqlite3, mbstring, xml, zip, curl, intl, exif, pdo_sqlite
+          extensions: gd, sqlite3, mbstring, xml, zip, curl, intl, exif, pdo_sqlite, imagick
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
       - run: npm ci && npm run build
+      - name: Install media tools (HEIC, video) and test fixtures
+        # Without these the media checks skip themselves or check the refusal, so install them to test the real thing.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg imagemagick libheif-examples libheif-plugin-libde265 libheif-plugin-x265 || sudo apt-get install -y ffmpeg imagemagick libheif-examples
+          pip install pillow pillow-heif
       - name: Lint PHP
         run: find lib appinfo templates -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: Install Nextcloud
@@ -60,7 +68,7 @@ jobs:
           php occ config:system:set trusted_domains 1 --value=127.0.0.1:8080
           php occ app:enable townsquare
           for u in alice bob carol dave; do OC_PASS=Test-pass-12345-x php occ user:add --password-from-env --display-name="$u" "$u"; done
-          nohup php -d upload_max_filesize=30M -d post_max_size=100M -S 127.0.0.1:8080 -t . > "$HOME/server.log" 2>&1 &
+          nohup php -d upload_max_filesize=30M -d post_max_size=100M -d memory_limit=512M -S 127.0.0.1:8080 -t . > "$HOME/server.log" 2>&1 &
           sleep 3
       - name: API smoke test
         run: |

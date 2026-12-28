@@ -10,7 +10,8 @@ namespace OCA\TownSquare\Service;
 use OCA\TownSquare\Db\CommentMapper;
 use OCA\TownSquare\Db\LikeMapper;
 use OCA\TownSquare\Db\Post;
-use OCA\TownSquare\Db\PostImageMapper;
+use OCA\TownSquare\Db\Media;
+use OCA\TownSquare\Db\MediaMapper;
 use OCA\TownSquare\Db\PostMapper;
 use OCA\TownSquare\Exception\ForbiddenException;
 use OCA\TownSquare\Exception\NotFoundException;
@@ -31,10 +32,10 @@ class PostService {
 
 	public function __construct(
 		private PostMapper $postMapper,
-		private PostImageMapper $imageMapper,
+		private MediaMapper $mediaMapper,
 		private LikeMapper $likeMapper,
 		private CommentMapper $commentMapper,
-		private ImageService $images,
+		private MediaService $media,
 		private FollowService $follows,
 		private IUserManager $userManager,
 		private IGroupManager $groupManager,
@@ -44,7 +45,7 @@ class PostService {
 	}
 
 	/**
-	 * @param mixed $uploads raw uploaded files from the request
+	 * @param list<mixed> $uploads the raw uploaded files of each form field that may hold photos or videos
 	 * @return array<string, mixed>
 	 * @throws ValidationException
 	 */
@@ -54,10 +55,10 @@ class PostService {
 			throw new ValidationException(sprintf('Posts can be at most %d characters long.', SettingsService::MAX_POST_LENGTH));
 		}
 
-		// Check every image before anything is written.
-		$files = $this->images->validateUploads($uploads);
+		// Check, convert and clean every file before anything is written.
+		$files = $this->media->prepareUploads(...$uploads);
 		if ($body === '' && $files === []) {
-			throw new ValidationException('A post needs some text or at least one image.');
+			throw new ValidationException('A post needs some text, a photo or a video.');
 		}
 
 		$post = new Post();
@@ -68,12 +69,14 @@ class PostService {
 
 		try {
 			foreach ($files as $position => $file) {
-				$this->images->store($uid, $post->getId(), $position, $file);
+				$this->media->store($uid, $post->getId(), null, $position, $file);
 			}
 		} catch (\Throwable $e) {
 			// Do not leave a half-finished post behind.
 			$this->removePosts($uid, [$post->getId()]);
 			throw $e;
+		} finally {
+			$this->media->discard($files);
 		}
 
 		$this->notifications->newPost($uid, $post->getId());
@@ -134,7 +137,9 @@ class PostService {
 	public function purgeUser(string $uid): void {
 		$ids = $this->postMapper->findIdsByUser($uid);
 		if ($ids !== []) {
-			$this->imageMapper->deleteByPostIds($ids);
+			// Photos that other people put on comments live in their own files, which stay around.
+			$this->media->deleteFiles($this->mediaMapper->findEverythingOnPosts($ids), $uid);
+			$this->mediaMapper->deleteByPostIds($ids);
 			$this->likeMapper->deleteByPostIds($ids);
 			$this->commentMapper->deleteByPostIds($ids);
 			$this->postMapper->deleteByIds($ids);
@@ -143,6 +148,8 @@ class PostService {
 			}
 		}
 		$this->likeMapper->deleteForUser($uid);
+		// The files of this person's own comments go with their home folder; only the records are removed.
+		$this->mediaMapper->deleteOnCommentsBy($uid);
 		$this->commentMapper->deleteForUser($uid);
 		$this->follows->purgeUser($uid);
 	}
@@ -183,7 +190,7 @@ class PostService {
 		}
 
 		$ids = array_map(fn (Post $p) => $p->getId(), $posts);
-		$images = $this->imageMapper->findByPostIds($ids);
+		$media = $this->mediaMapper->findByPostIds($ids);
 		$likes = $this->likeMapper->countsForPosts($ids);
 		$liked = $this->likeMapper->likedByUser($ids, $viewer);
 		$comments = $this->commentMapper->countsForPosts($ids);
@@ -204,11 +211,7 @@ class PostService {
 				],
 				'body' => $post->getBody() ?? '',
 				'createdAt' => $post->getCreatedAt(),
-				'images' => array_map(fn ($image) => [
-					'id' => $image->getId(),
-					'width' => $image->getWidth(),
-					'height' => $image->getHeight(),
-				], $images[$id] ?? []),
+				'media' => array_map(fn (Media $m) => $this->media->describe($m), $media[$id] ?? []),
 				'likeCount' => $likes[$id] ?? 0,
 				'commentCount' => $comments[$id] ?? 0,
 				'newComments' => $newComments[$id] ?? 0,
@@ -236,11 +239,9 @@ class PostService {
 	 * @param int[] $ids posts that all belong to $ownerUid
 	 */
 	private function removePosts(string $ownerUid, array $ids): void {
-		$images = $this->imageMapper->findByPostIds($ids);
-		foreach ($images as $postImages) {
-			$this->images->deleteFiles($ownerUid, $postImages);
-		}
-		$this->imageMapper->deleteByPostIds($ids);
+		// The post's own files and those of comments on it, each in its owner's folder.
+		$this->media->deleteFiles($this->mediaMapper->findEverythingOnPosts($ids), $ownerUid);
+		$this->mediaMapper->deleteByPostIds($ids);
 		$this->likeMapper->deleteByPostIds($ids);
 		$this->commentMapper->deleteByPostIds($ids);
 		$this->postMapper->deleteByIds($ids);

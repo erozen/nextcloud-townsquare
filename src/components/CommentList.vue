@@ -6,7 +6,7 @@
 <script setup>
 import { t } from '@nextcloud/l10n'
 import { showError } from '@nextcloud/dialogs'
-import { nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import NcActionButton from '@nextcloud/vue/components/NcActionButton'
 import NcActions from '@nextcloud/vue/components/NcActions'
 import NcAvatar from '@nextcloud/vue/components/NcAvatar'
@@ -14,11 +14,13 @@ import NcButton from '@nextcloud/vue/components/NcButton'
 import NcDateTime from '@nextcloud/vue/components/NcDateTime'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
-import NcRichText from '@nextcloud/vue/components/NcRichText'
 import NcTextArea from '@nextcloud/vue/components/NcTextArea'
 import DeleteIcon from 'vue-material-design-icons/DeleteOutline.vue'
 import { addComment, deleteComment, errorMessage, getComments } from '../api.js'
 import { config, currentUser } from '../state.js'
+import LinkedText from './LinkedText.vue'
+import MediaGrid from './MediaGrid.vue'
+import MediaPicker from './MediaPicker.vue'
 
 const props = defineProps({
 	postId: { type: Number, required: true },
@@ -35,6 +37,12 @@ const failed = ref('')
 const draft = ref('')
 const sending = ref(false)
 const box = ref(null)
+const attachments = ref([])
+const progress = ref(0)
+/** Why the comment was not sent; stays on screen until the next try. */
+const failure = ref('')
+const canSend = computed(() => !sending.value && (draft.value.trim() !== '' || attachments.value.length > 0))
+const processing = computed(() => sending.value && attachments.value.length > 0 && progress.value >= 1)
 
 onMounted(async () => {
 	try {
@@ -53,16 +61,22 @@ onMounted(async () => {
 
 async function submit() {
 	const text = draft.value.trim()
-	if (!text || sending.value) {
+	if (!canSend.value) {
 		return
 	}
 	sending.value = true
+	progress.value = 0
+	failure.value = ''
 	try {
-		comments.value.push(await addComment(props.postId, text))
+		comments.value.push(await addComment(props.postId, text, attachments.value.map((a) => a.file), (fraction) => {
+			progress.value = fraction
+		}))
 		draft.value = ''
+		attachments.value = []
 		emit('count', comments.value.length)
 	} catch (error) {
-		showError(errorMessage(error))
+		// Keep the text and attachments so nothing has to be retyped or picked again.
+		failure.value = errorMessage(error)
 	} finally {
 		sending.value = false
 	}
@@ -98,8 +112,9 @@ async function remove(comment) {
 							<NcDateTime :timestamp="comment.createdAt * 1000" relative-time="short" />
 						</div>
 						<div class="ts-comment__body">
-							<NcRichText :text="comment.body" :autolink="true" :use-markdown="false" />
+							<LinkedText v-if="comment.body" :text="comment.body" />
 						</div>
+						<MediaGrid v-if="comment.media?.length" :media="comment.media" :compact="true" />
 					</div>
 					<NcActions v-if="comment.canDelete" :force-menu="true">
 						<NcActionButton @click="remove(comment)">
@@ -128,12 +143,19 @@ async function remove(comment) {
 						resize="vertical"
 						@keydown.ctrl.enter="submit"
 						@keydown.meta.enter="submit" />
-					<NcButton type="submit" variant="primary" :disabled="sending || draft.trim() === ''">
-						<template v-if="sending" #icon>
-							<NcLoadingIcon :size="20" />
-						</template>
-						{{ t('townsquare', 'Comment') }}
-					</NcButton>
+					<NcNoteCard v-if="failure" type="error" class="ts-comments__failure">
+						<p>{{ t('townsquare', 'Your comment was not sent.') }} {{ failure }}</p>
+						<p>{{ t('townsquare', 'Your text and attachments are still here, so you can fix the problem and try again.') }}</p>
+					</NcNoteCard>
+					<div class="ts-comments__actions">
+						<MediaPicker v-model="attachments" :disabled="sending" :compact="true" />
+						<NcButton type="submit" variant="primary" :disabled="!canSend">
+							<template v-if="sending" #icon>
+								<NcLoadingIcon :size="20" />
+							</template>
+							{{ processing ? t('townsquare', 'Processing…') : sending && attachments.length ? Math.round(progress * 100) + '%' : t('townsquare', 'Comment') }}
+						</NcButton>
+					</div>
 				</div>
 			</form>
 		</template>
@@ -171,6 +193,24 @@ async function remove(comment) {
 
 		> :first-child {
 			width: 100%;
+		}
+	}
+
+	&__failure {
+		width: 100%;
+		margin: 0 !important;
+	}
+
+	&__actions {
+		display: flex;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 8px;
+		width: 100%;
+
+		> :first-child {
+			flex: 1;
+			min-width: 0;
 		}
 	}
 }

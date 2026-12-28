@@ -47,8 +47,9 @@ return [
 		['name' => 'group#index', 'url' => '/api/groups', 'verb' => 'GET'],
 		['name' => 'group#follow', 'url' => '/api/groups/follow', 'verb' => 'PUT'],
 
-		// Images
-		['name' => 'image#show', 'url' => '/api/images/{id}', 'verb' => 'GET', 'requirements' => ['id' => '\d+']],
+		// Photos, animations and videos. /api/images/{id} is the old address and keeps working.
+		['name' => 'media#show', 'url' => '/api/media/{id}', 'verb' => 'GET', 'requirements' => ['id' => '\d+']],
+		['name' => 'media#showLegacy', 'url' => '/api/images/{id}', 'verb' => 'GET', 'requirements' => ['id' => '\d+']],
 
 		// Admin
 		['name' => 'admin#getSettings', 'url' => '/api/admin/settings', 'verb' => 'GET'],

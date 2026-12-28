@@ -17,7 +17,7 @@ use OCA\TownSquare\Exception\ValidationException;
  * Metadata: PNG, WebP and GIF are rewritten at the container level. The picture data is
  * copied across byte for byte and only an allow-list of known-needed blocks is kept, so
  * the picture is not changed in any way (animation, transparency and colour depth all
- * survive). Nothing is decoded. (JPEG is re-encoded by ImageService.)
+ * survive). Nothing is decoded. (JPEG is re-encoded by ImageProcessor.)
  *
  * Size: every format stores its dimensions in more than one place, and different programs
  * trust different places. A GIF has a "logical screen" size and a size for each frame, a
@@ -31,6 +31,23 @@ use OCA\TownSquare\Exception\ValidationException;
  * is broken is refused instead of being stored.
  */
 class MetadataStripper {
+	/**
+	 * Largest picture, in pixels, that will be accepted (50 megapixels, which covers every
+	 * current phone camera). The file size limit does not protect against this: a flat-colour
+	 * picture of 20000 x 20000 pixels is only a few kilobytes yet needs about 1.6 GB of memory
+	 * to open. The size is read from the file header and checked before anything is decoded.
+	 */
+	public const MAX_PIXELS = 50_000_000;
+	public const MAX_SIDE = 20_000;
+
+	/**
+	 * Most pixels an animation may add up to over all its frames (frames x width x height). A
+	 * viewer's browser decodes the frames one after another, so a long animation of a large
+	 * picture can use as much memory and processing as a huge still even though the file is small.
+	 * 400 million is, for example, 400 frames of 1000 x 1000 or 1500 frames of 500 x 500.
+	 */
+	public const MAX_ANIMATION_PIXELS = 400_000_000;
+
 	private const PNG_SIGNATURE = "\x89PNG\r\n\x1a\n";
 
 	/** Chunks that are needed to show the picture. Text, EXIF, time and unknown chunks are dropped. */
@@ -47,7 +64,7 @@ class MetadataStripper {
 	private const GIF_KEEP_APPLICATIONS = ['NETSCAPE2.0', 'ANIMEXTS1.0'];
 
 	/**
-	 * @return array{data: string, width: int, height: int} the cleaned file and the size it will be shown at
+	 * @return array{data: string, width: int, height: int, frames: int, animated: bool} the cleaned file, the size it will be shown at and whether it is an animation
 	 * @throws ValidationException
 	 */
 	public function strip(string $mime, string $data): array {
@@ -60,7 +77,7 @@ class MetadataStripper {
 	}
 
 	/**
-	 * @return array{data: string, width: int, height: int}
+	 * @return array{data: string, width: int, height: int, frames: int, animated: bool}
 	 * @throws ValidationException
 	 */
 	public function stripPng(string $data): array {
@@ -75,6 +92,7 @@ class MetadataStripper {
 		$finished = false;
 		$width = 0;
 		$height = 0;
+		$frames = 0;
 
 		// Each chunk is: 4 bytes length, 4 bytes type, data, 4 bytes checksum.
 		while ($position + 12 <= $length) {
@@ -111,6 +129,7 @@ class MetadataStripper {
 				$frameHeight = $this->uint32be($data, $position + 16);
 				$frameX = $this->uint32be($data, $position + 20);
 				$frameY = $this->uint32be($data, $position + 24);
+				$frames++;
 				$this->assertSize($frameWidth, $frameHeight);
 				if ($frameWidth < 1 || $frameHeight < 1 || $frameX + $frameWidth > $width || $frameY + $frameHeight > $height) {
 					throw $this->broken();
@@ -132,11 +151,12 @@ class MetadataStripper {
 		if (!$finished) {
 			throw $this->broken();
 		}
-		return ['data' => $out, 'width' => $width, 'height' => $height];
+		$this->assertAnimationBudget($frames, $width, $height);
+		return ['data' => $out, 'width' => $width, 'height' => $height, 'frames' => max(1, $frames), 'animated' => $frames > 1];
 	}
 
 	/**
-	 * @return array{data: string, width: int, height: int}
+	 * @return array{data: string, width: int, height: int, frames: int, animated: bool}
 	 * @throws ValidationException
 	 */
 	public function stripWebp(string $data): array {
@@ -153,6 +173,7 @@ class MetadataStripper {
 		$canvas = null;    // [w, h] from the VP8X header, if there is one
 		$bitstream = null; // [w, h] from the picture data itself
 		$animated = false;
+		$frames = 0;
 
 		while ($position + 8 <= $end) {
 			$type = substr($data, $position, 4);
@@ -182,6 +203,7 @@ class MetadataStripper {
 						throw $this->broken();
 					}
 					$animated = true;
+					$frames++;
 					$frameX = 2 * $this->uint24le($payload, 0);
 					$frameY = 2 * $this->uint24le($payload, 3);
 					$frameWidth = $this->uint24le($payload, 6) + 1;
@@ -214,15 +236,18 @@ class MetadataStripper {
 		}
 
 		[$width, $height] = $canvas ?? $bitstream;
+		$this->assertAnimationBudget($frames, $width, $height);
 		return [
 			'data' => 'RIFF' . pack('V', 4 + strlen($body)) . 'WEBP' . $body,
 			'width' => $width,
 			'height' => $height,
+			'frames' => max(1, $frames),
+			'animated' => $animated && $frames > 1,
 		];
 	}
 
 	/**
-	 * @return array{data: string, width: int, height: int}
+	 * @return array{data: string, width: int, height: int, frames: int, animated: bool}
 	 * @throws ValidationException
 	 */
 	public function stripGif(string $data): array {
@@ -245,6 +270,7 @@ class MetadataStripper {
 		}
 		$out = substr($data, 0, $position);
 		$sawImage = false;
+		$frames = 0;
 
 		while ($position < $length) {
 			$introducer = ord($data[$position]);
@@ -253,7 +279,7 @@ class MetadataStripper {
 				if (!$sawImage) {
 					throw $this->broken();
 				}
-				return ['data' => $out . "\x3B", 'width' => $width, 'height' => $height];
+				return $this->gifResult($out, $width, $height, $frames);
 			}
 
 			if ($introducer === 0x21) { // extension block
@@ -300,6 +326,7 @@ class MetadataStripper {
 				$out .= substr($data, $position, $next - $position);
 				$position = $next;
 				$sawImage = true;
+				$frames++;
 				continue;
 			}
 
@@ -310,7 +337,16 @@ class MetadataStripper {
 		if (!$sawImage) {
 			throw $this->broken();
 		}
-		return ['data' => $out . "\x3B", 'width' => $width, 'height' => $height];
+		return $this->gifResult($out, $width, $height, $frames);
+	}
+
+	/**
+	 * @return array{data: string, width: int, height: int, frames: int, animated: bool}
+	 * @throws ValidationException
+	 */
+	private function gifResult(string $out, int $width, int $height, int $frames): array {
+		$this->assertAnimationBudget($frames, $width, $height);
+		return ['data' => $out . "\x3B", 'width' => $width, 'height' => $height, 'frames' => $frames, 'animated' => $frames > 1];
 	}
 
 	/**
@@ -411,10 +447,24 @@ class MetadataStripper {
 	 * @throws ValidationException
 	 */
 	public function assertSize(int $width, int $height): void {
-		if ($width > ImageService::MAX_SIDE || $height > ImageService::MAX_SIDE || $width * $height > ImageService::MAX_PIXELS) {
+		if ($width > self::MAX_SIDE || $height > self::MAX_SIDE || $width * $height > self::MAX_PIXELS) {
 			throw new ValidationException(sprintf(
 				'Images can be at most %d megapixels. This one is %d x %d pixels.',
-				ImageService::MAX_PIXELS / 1_000_000,
+				self::MAX_PIXELS / 1_000_000,
+				$width,
+				$height,
+			));
+		}
+	}
+
+	/**
+	 * @throws ValidationException
+	 */
+	public function assertAnimationBudget(int $frames, int $width, int $height): void {
+		if ($frames > 1 && $frames * $width * $height > self::MAX_ANIMATION_PIXELS) {
+			throw new ValidationException(sprintf(
+				'This animation is too long or too large to post safely (%d frames of %d x %d pixels). Try a shorter or smaller one, or post it as a video.',
+				$frames,
 				$width,
 				$height,
 			));

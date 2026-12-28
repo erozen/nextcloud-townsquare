@@ -95,7 +95,7 @@ class Widget implements IAPIWidgetV2, IIconWidget, IButtonWidget, IReloadableWid
 			$new = $post['id'] > $seen && $author['uid'] !== $userId;
 			$items[] = new WidgetItem(
 				($new ? '● ' : '') . $author['displayName'],
-				$this->snippet($post['body'], count($post['images'])),
+				$this->snippet($post['body'], $post['media']),
 				$this->appUrl() . '#/post/' . $post['id'],
 				$this->urlGenerator->getAbsoluteURL($this->urlGenerator->linkToRoute('core.avatar.getAvatar', [
 					'userId' => $author['uid'],
@@ -112,16 +112,30 @@ class Widget implements IAPIWidgetV2, IIconWidget, IButtonWidget, IReloadableWid
 		return $this->urlGenerator->getAbsoluteURL($this->urlGenerator->linkToRoute('townsquare.page.index'));
 	}
 
-	/** One short line of plain text, with a note when the post has pictures. */
-	private function snippet(string $body, int $images): string {
+	/**
+	 * One short line of plain text, with a note when the post has photos or a video.
+	 *
+	 * @param list<array{kind: string}> $media
+	 */
+	private function snippet(string $body, array $media): string {
 		$text = trim((string)preg_replace('/\s+/u', ' ', $body));
 		if (mb_strlen($text) > self::SNIPPET_LENGTH) {
 			$text = rtrim(mb_substr($text, 0, self::SNIPPET_LENGTH - 1)) . '…';
 		}
-		if ($images > 0) {
-			$note = $this->l->n('%n photo', '%n photos', $images);
-			return $text === '' ? $note : $text . ' · ' . $note;
+
+		$videos = count(array_filter($media, fn (array $m) => $m['kind'] === 'video'));
+		$photos = count($media) - $videos;
+		$notes = [];
+		if ($photos > 0) {
+			$notes[] = $this->l->n('%n photo', '%n photos', $photos);
 		}
-		return $text;
+		if ($videos > 0) {
+			$notes[] = $this->l->n('%n video', '%n videos', $videos);
+		}
+		if ($notes === []) {
+			return $text;
+		}
+		$note = implode(', ', $notes);
+		return $text === '' ? $note : $text . ' · ' . $note;
 	}
 }
